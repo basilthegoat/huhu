@@ -10,13 +10,19 @@ nwcompat.patches.push({
             }
         };
 
+        const fixAll = (self) => {
+            fix(self);
+            fix(globalThis.$gameMap);
+            fix(globalThis.$gameScreen);
+        };
+
         const wrapProto = (cls, names) => {
             if (typeof cls === "undefined" || !cls || !cls.prototype) return;
             for (const name of names) {
                 const orig = cls.prototype[name];
                 if (typeof orig !== "function") continue;
                 cls.prototype[name] = function () {
-                    fix(this);
+                    fixAll(this);
                     return orig.apply(this, arguments);
                 };
             }
@@ -26,6 +32,7 @@ nwcompat.patches.push({
             "initialize",
             "setup",
             "refresh",
+            "update",
             "updateFilterconArr",
         ]);
 
@@ -39,10 +46,7 @@ nwcompat.patches.push({
             const oExtract = DataManager.extractSaveContents;
             DataManager.extractSaveContents = function (contents) {
                 oExtract.apply(this, arguments);
-                try {
-                    fix(globalThis.$gameMap);
-                    fix(globalThis.$gameScreen);
-                } catch (e) {}
+                fixAll(null);
             };
         }
     },
