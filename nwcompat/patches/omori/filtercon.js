@@ -1,70 +1,47 @@
 nwcompat.patches.push({
     stage: "onload",
     target: "omori",
-    name: "filtercon-arr-guard",
+    name: "filtercon-arr-guard-hard",
     patch: () => {
-        const fix = (obj) => {
-            if (!obj) return;
-            if (!obj._filterconArr || typeof obj._filterconArr.forEach !== "function") {
-                obj._filterconArr = [];
+        // Force conversion to array if it's a broken object-based array
+        const forceArray = (val) => {
+            if (!val || Array.isArray(val)) return val;
+            if (typeof val === 'object') {
+                if (val.hasOwnProperty('@a')) return val['@a']; // Handle the specific broken format
+                return Object.values(val); 
             }
+            return [];
         };
 
-        const fixAll = (self) => {
-            fix(self);
-            fix(globalThis.$gameMap);
-            fix(globalThis.$gameScreen);
-        };
-
-        const installMapGuard = () => {
-            if (typeof Game_Map === "undefined" || !Game_Map.prototype) return;
-            const proto = Game_Map.prototype;
-            const cur = proto.updateFilterconArr;
-            if (typeof cur !== "function" || cur.__fcGuard) return;
-            const wrapped = function () {
-                fixAll(this);
-                return cur.apply(this, arguments);
-            };
-            wrapped.__fcGuard = true;
-            proto.updateFilterconArr = wrapped;
-        };
-
-        const wrapProto = (cls, names) => {
-            if (typeof cls === "undefined" || !cls || !cls.prototype) return;
-            for (const name of names) {
-                const orig = cls.prototype[name];
-                if (typeof orig !== "function") continue;
-                cls.prototype[name] = function () {
-                    installMapGuard();
-                    fixAll(this);
-                    return orig.apply(this, arguments);
-                };
-            }
-        };
-
-        wrapProto(typeof Game_Map !== "undefined" ? Game_Map : undefined, [
-            "initialize",
-            "setup",
-            "refresh",
-            "update",
-        ]);
-
-        wrapProto(typeof Game_Screen !== "undefined" ? Game_Screen : undefined, [
-            "initialize",
-            "clear",
-            "update",
-        ]);
-
-        wrapProto(typeof Scene_Map !== "undefined" ? Scene_Map : undefined, ["update"]);
-
-        if (typeof DataManager !== "undefined" && typeof DataManager.extractSaveContents === "function") {
+        // Hook DataManager untuk membersihkan data save tepat saat di-load
+        if (typeof DataManager !== "undefined") {
             const oExtract = DataManager.extractSaveContents;
             DataManager.extractSaveContents = function (contents) {
                 oExtract.apply(this, arguments);
-                fixAll(null);
+                if (globalThis.$gameMap) globalThis.$gameMap._filterconArr = forceArray(globalThis.$gameMap._filterconArr);
+                if (globalThis.$gameScreen) globalThis.$gameScreen._filterconArr = forceArray(globalThis.$gameScreen._filterconArr);
             };
         }
 
-        installMapGuard();
+        // Hook global untuk jaga-jaga
+        const fix = (obj) => {
+            if (!obj) return;
+            if (obj._filterconArr && !Array.isArray(obj._filterconArr)) {
+                obj._filterconArr = forceArray(obj._filterconArr);
+            }
+        };
+
+        const wrap = (obj, name) => {
+            if (!obj || !obj[name]) return;
+            const orig = obj[name];
+            obj[name] = function() {
+                fix(globalThis.$gameMap);
+                fix(globalThis.$gameScreen);
+                return orig.apply(this, arguments);
+            };
+        };
+
+        wrap(Game_Map.prototype, 'updateFilterconArr');
+        wrap(Game_Screen.prototype, 'update');
     },
 });
