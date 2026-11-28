@@ -1,65 +1,70 @@
-name: Build OMORI APK
+nwcompat.patches.push({
+    stage: "onload",
+    target: "omori",
+    name: "filtercon-arr-guard",
+    patch: () => {
+        const fix = (obj) => {
+            if (!obj) return;
+            if (!obj._filterconArr || typeof obj._filterconArr.forEach !== "function") {
+                obj._filterconArr = [];
+            }
+        };
 
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
+        const fixAll = (self) => {
+            fix(self);
+            fix(globalThis.$gameMap);
+            fix(globalThis.$gameScreen);
+        };
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+        const installMapGuard = () => {
+            if (typeof Game_Map === "undefined" || !Game_Map.prototype) return;
+            const proto = Game_Map.prototype;
+            const cur = proto.updateFilterconArr;
+            if (typeof cur !== "function" || cur.__fcGuard) return;
+            const wrapped = function () {
+                fixAll(this);
+                return cur.apply(this, arguments);
+            };
+            wrapped.__fcGuard = true;
+            proto.updateFilterconArr = wrapped;
+        };
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+        const wrapProto = (cls, names) => {
+            if (typeof cls === "undefined" || !cls || !cls.prototype) return;
+            for (const name of names) {
+                const orig = cls.prototype[name];
+                if (typeof orig !== "function") continue;
+                cls.prototype[name] = function () {
+                    installMapGuard();
+                    fixAll(this);
+                    return orig.apply(this, arguments);
+                };
+            }
+        };
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
+        wrapProto(typeof Game_Map !== "undefined" ? Game_Map : undefined, [
+            "initialize",
+            "setup",
+            "refresh",
+            "update",
+        ]);
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+        wrapProto(typeof Game_Screen !== "undefined" ? Game_Screen : undefined, [
+            "initialize",
+            "clear",
+            "update",
+        ]);
 
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: 17
-          distribution: temurin
-          cache: gradle
-          cache-dependency-path: |
-            android/build.gradle
-            android/app/build.gradle
-            android/gradle/wrapper/gradle-wrapper.properties
+        wrapProto(typeof Scene_Map !== "undefined" ? Scene_Map : undefined, ["update"]);
 
-      - name: Build nwcompat
-        run: |
-          cd nwcompat
-          pnpm install
-          pnpm build
+        if (typeof DataManager !== "undefined" && typeof DataManager.extractSaveContents === "function") {
+            const oExtract = DataManager.extractSaveContents;
+            DataManager.extractSaveContents = function (contents) {
+                oExtract.apply(this, arguments);
+                fixAll(null);
+            };
+        }
 
-      - name: Copy nwcompat bundle to android assets
-        run: |
-          mkdir -p android/app/src/main/assets/js
-          cp nwcompat/nwcompat-loader-main.js android/app/src/main/assets/js/main.js
-          cp nwcompat/nwcompat.css android/app/src/main/assets/
-          cp nwcompat/nwcompat.js android/app/src/main/assets/
-          cp nwcompat/index.html android/app/src/main/assets/
-          cp nwcompat/index-oneloader.html android/app/src/main/assets/
-          cp nwcompat/nwcompat-loader-oneloader.js android/app/src/main/assets/
-          cp nwcompat/dist/* android/app/src/main/assets/
-
-      - name: Build Debug APK
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-configuration-cache --no-daemon
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: OMORI-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+        installMapGuard();
+    },
+});
